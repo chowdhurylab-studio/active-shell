@@ -1,0 +1,73 @@
+# Central thresholds used by the active-shell analysis.
+# Change values here, then pass this file to the scripts with --config.
+
+curation:
+  # CLEAN EC-number confidence retained in the curated hydrolase catalog.
+  clean_confidence_min: 0.30
+  # Restrict to E.C. class 3 (hydrolases).
+  ec_class_prefix: "3"
+  # Biological-unit filter used before pocket classification.
+  biological_unit: monomer
+  max_polymer_chains_for_monomer: 1
+  # Distances used to decide whether annotated sites are shared.
+  shared_site_distance_angstrom: 10.0
+  ligand_fallback_distance_angstrom: 15.0
+  self_contained_max_distance_angstrom: 10.0
+
+shells:
+  # Heavy-atom radii around the annotated catalytic residues.
+  radii_angstrom: [5, 10, 15]
+  # Include HETATM groups (metals, modified residues) in extracted shells.
+  include_hetero: true
+
+sequence:
+  # EMBOSS Needle global-alignment similarity.
+  high_min_percent: 80.0
+  low_max_percent: 20.0
+
+structure:
+  # Length-normalized TM-score from US-align or Foldseek LoL-align.
+  high_min: 0.80
+  low_max: 0.40
+  # Same cutoffs are applied to active-shell scores.
+  pocket_high_min: 0.80
+  pocket_low_max: 0.40
+
+distogram:
+  # Number of residues sampled on a normalized CA/CB distance grid.
+  grid_size: 64
+  atoms: [ca, cb]
+  # Continuous Jaccard = sum(min(p, q)) / sum(max(p, q)).
+  metric: continuous_jaccard
+
+zones:
+  # Profiles are (sequence, full structure, active shell).
+  # high/moderate/low use the cutoffs above.
+  1:
+    label: Fold-switching proteins/conformational plasticity
+    profile: [high, moderate, moderate]
+  2:
+    label: Distant homology/deep divergence
+    profile: [low, high, high]
+  3:
+    label: Convergent evolution (analogous active sites)
+    profile: [low, low, high]
+  4:
+    label: Catalytic site promiscuity/specificity switching
+    profile: [high, high, low]
+  5:
+    label: Functional divergence in shared scaffolds
+    profile: [low, high, low]
+
+accessibility:
+  # Set C: conserved sequence and fold; set D: divergent sequence and fold.
+  set_c_sequence_min_percent: 80.0
+  set_c_full_structure_min: 0.80
+  set_d_sequence_max_percent: 20.0
+  set_d_full_structure_max: 0.40
+  # Remodeling / convergence events in the active shell.
+  shell_remodel_max: 0.40
+  shell_converge_min: 0.80
+  bootstrap_resamples: 1000
+  bootstrap_seed: 20261118
+  confidence_level: 0.95
