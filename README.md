@@ -1,4 +1,4 @@
-# Active-shell hydrolase analysis
+# Hydrolase Active Shell analysis
 
 Runnable companion repository for the curated hydrolase dataset,
 active-shell extraction, multi-method similarity scoring, and the
