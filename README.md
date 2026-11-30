@@ -4,6 +4,8 @@ Runnable companion repository for the curated hydrolase dataset,
 active-shell extraction, multi-method similarity scoring, and the
 convergence/remodeling asymmetry analysis.
 
+Maintained by ChowdhuryLab at Iowa State University: https://chowdhurylab.github.io/
+
 The repository includes published supplementary tables, structural representatives, similarity analysises, configuration thresholds, and
 notebooks that reproduce the figure-level summaries.  Large upstream snapshots
 (RCSB, InterPro XML, MMseqs2 pair lists, full pairwise score matrices) are not
