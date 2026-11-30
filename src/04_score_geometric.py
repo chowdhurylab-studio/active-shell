@@ -10,29 +10,41 @@ normalized distance vectors are compared with
 
 for each shell radius (5, 10, 15 A).
 
-External wrappers
------------------
+PocketMatch and external wrappers
+---------------------------------
+--pocketmatch-descriptors DIR
+    Scores PocketMatch P_min/P_max with the in-repository pure-Python
+    ``src/pocketmatch`` reader.  Descriptors are generated once with the
+    legacy PocketMatch v2.0 Step0 tools (see
+    ``scripts/make_pocketmatch_descriptors.sh``).  For radius R, a descriptor
+    is looked up under ``DIR/R/*<PDB_ID>*.cabbage`` or, when DIR itself is the
+    radius directory, ``DIR/*<PDB_ID>*.cabbage``.  Each file must contain one
+    descriptor unit.  Missing descriptors leave the PocketMatch columns empty
+    and set ``pocketmatch_status=missing``.
+--pocketmatch-runner PATH
+    Backward-compatible external wrapper: calls
+    ``PATH pocket_a.pdb pocket_b.pdb`` and expects two whitespace-separated
+    floats (P_min, P_max) on stdout.  Prefer --pocketmatch-descriptors.
 --voronota-cadscore PATH
     Runs Voronota CAD-score as ``PATH -t target.pdb -m model.pdb``.  Production
     first renumbered the model to the US-align correspondence; supply those
     renumbered shells when calling this wrapper.
---pocketmatch-runner PATH
-    Calls ``PATH pocket_a.pdb pocket_b.pdb`` and expects two whitespace-separated
-    floats (P_min, P_max) on stdout.  This keeps the proprietary/legacy
-    PocketMatch v2.0 descriptor step outside the repository.
 
 Example
 -------
 python src/04_score_geometric.py \
   --pairs data/examples/demo_pairs.tsv \
   --pocket-root demo_output/pockets \
+  --pocketmatch-descriptors data/examples/pocketmatch_descriptors \
   --output demo_output/geometric_scores.tsv
 """
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import warnings
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -114,6 +126,65 @@ def locate(pdb_id: str, pocket_root: Path, radius: str) -> Path:
     return matches[0]
 
 
+def locate_descriptor(pdb_id: str, descriptor_root: Path, radius: str) -> Path | None:
+    """Find the PocketMatch cabbage file for one structure and radius."""
+    radius = radius if radius.endswith("A") else f"{radius}A"
+    pdb_id = pdb_id.upper()
+    radius_dir = descriptor_root / radius
+    radius_pattern = re.compile(rf"(?<![0-9]){re.escape(radius)}(?![0-9])", re.IGNORECASE)
+    matches: list[Path] = []
+
+    if radius_dir.is_dir():
+        matches.extend(
+            path for path in radius_dir.iterdir()
+            if path.is_file() and path.suffix.lower() == ".cabbage"
+            and pdb_id in path.name.upper()
+        )
+    if descriptor_root.name.casefold() == radius.casefold():
+        matches.extend(
+            path for path in descriptor_root.iterdir()
+            if path.is_file() and path.suffix.lower() == ".cabbage"
+            and pdb_id in path.name.upper()
+        )
+    elif descriptor_root.is_dir():
+        matches.extend(
+            path for path in descriptor_root.iterdir()
+            if path.is_file() and path.suffix.lower() == ".cabbage"
+            and pdb_id in path.name.upper() and radius_pattern.search(path.name)
+        )
+
+    unique = sorted(set(matches))
+    if len(unique) > 1:
+        raise ValueError(
+            f"Multiple {radius} PocketMatch descriptors match {pdb_id}: "
+            + ", ".join(path.name for path in unique)
+        )
+    return unique[0] if unique else None
+
+
+@lru_cache(maxsize=256)
+def read_descriptor(path: Path):
+    """Read one single-unit PocketMatch descriptor from the in-repo package."""
+    from pocketmatch.core import read_cabbage
+
+    descriptors = read_cabbage(path)
+    if len(descriptors) != 1:
+        raise ValueError(
+            f"{path} contains {len(descriptors)} PocketMatch descriptors; expected one"
+        )
+    return descriptors[0]
+
+
+def descriptor_score(path_a: Path, path_b: Path) -> tuple[float, float]:
+    """Score two single-unit cabbage descriptors with the in-repo Python code."""
+    from pocketmatch.core import score_pair
+
+    comparison = score_pair(read_descriptor(path_a), read_descriptor(path_b))
+    if comparison.p_min is None or comparison.p_max is None:
+        raise ValueError(f"PocketMatch returned an undefined score for {path_a}, {path_b}")
+    return comparison.p_min, comparison.p_max
+
+
 def voronota_cadscore(executable: Path, target: Path, model: Path,
                       timeout: int) -> float:
     process = subprocess.run(
@@ -149,10 +220,16 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=Path("config/thresholds.yaml"))
     parser.add_argument("--radii", nargs="+", default=None)
     parser.add_argument("--voronota-cadscore", type=Path)
+    parser.add_argument("--pocketmatch-descriptors", type=Path)
     parser.add_argument("--pocketmatch-runner", type=Path)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--output", type=Path, default=Path("geometric_scores.tsv"))
     args = parser.parse_args()
+
+    if args.pocketmatch_descriptors and args.pocketmatch_runner:
+        parser.error("choose --pocketmatch-descriptors or --pocketmatch-runner, not both")
+    if args.pocketmatch_descriptors and not args.pocketmatch_descriptors.is_dir():
+        parser.error(f"PocketMatch descriptor directory not found: {args.pocketmatch_descriptors}")
 
     config = yaml.safe_load(args.config.read_text()) if args.config.is_file() else {}
     radii = args.radii or config.get("shells", {}).get("radii_angstrom", [5, 10, 15])
@@ -168,6 +245,7 @@ def main() -> int:
                 "pdb_2": pair["pdb_2"], "radius": radius,
                 "jaccard_ca": None, "jaccard_cb": None, "cad_score": None,
                 "pocketmatch_pmin": None, "pocketmatch_pmax": None,
+                "pocketmatch_status": "not_requested",
                 "status": "ok", "error": "",
             }
             try:
@@ -180,11 +258,24 @@ def main() -> int:
                 if args.voronota_cadscore:
                     row["cad_score"] = round(voronota_cadscore(
                         args.voronota_cadscore, path_a, path_b, args.timeout), 8)
-                if args.pocketmatch_runner:
+                if args.pocketmatch_descriptors:
+                    descriptor_a = locate_descriptor(
+                        pair["pdb_1"], args.pocketmatch_descriptors, radius)
+                    descriptor_b = locate_descriptor(
+                        pair["pdb_2"], args.pocketmatch_descriptors, radius)
+                    if descriptor_a is None or descriptor_b is None:
+                        row["pocketmatch_status"] = "missing"
+                    else:
+                        p_min, p_max = descriptor_score(descriptor_a, descriptor_b)
+                        row["pocketmatch_pmin"] = round(p_min, 8)
+                        row["pocketmatch_pmax"] = round(p_max, 8)
+                        row["pocketmatch_status"] = "ok"
+                elif args.pocketmatch_runner:
                     p_min, p_max = pocketmatch_score(
                         args.pocketmatch_runner, path_a, path_b, args.timeout)
                     row["pocketmatch_pmin"] = round(p_min, 8)
                     row["pocketmatch_pmax"] = round(p_max, 8)
+                    row["pocketmatch_status"] = "ok"
             except Exception as error:
                 row.update(status="error", error=str(error)[:500])
             rows.append(row)
@@ -194,6 +285,9 @@ def main() -> int:
     output.to_csv(args.output, sep="\t", index=False)
     print(f"Wrote {len(output):,} geometric scores to {args.output}")
     print(output.groupby(["radius", "status"]).size().to_string())
+    if args.pocketmatch_descriptors or args.pocketmatch_runner:
+        print("PocketMatch status:")
+        print(output["pocketmatch_status"].value_counts().to_string())
     return 0 if output["status"].eq("ok").any() else 1
 
 

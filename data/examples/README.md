@@ -16,6 +16,19 @@ Six hydrolase structures used in the figure panels:
 `demo_pair_scores.csv.gz` is a 15,591-row sample of real pair scores from the
 full analysis, used only to exercise stage 05 without the full pair matrix.
 
+`pocketmatch_descriptors/5A/` contains PocketMatch v2.0 cabbage descriptors
+for the six 5 Å example shells.  They let the demo score P_min/P_max with the
+in-repository pure-Python scorer.  The descriptors were generated with the
+legacy PocketMatch v2.0 `Step0-cabbage-core` executable and reproduce the
+native `Step3-PM_serial` output in `tests/test_pocketmatch.py`.  Descriptors
+for 10 Å and 15 Å are not bundled because they are much larger; regenerate all
+radii with:
+
+```bash
+STEP0_CABBAGE_CORE=/path/to/PocketMatch_v2.0/alpha-file_maker/Step0-cabbage-core \
+  bash scripts/make_pocketmatch_descriptors.sh demo_output/pockets pocketmatch_descriptors
+```
+
 Note that sequence positions are not necessarily PDB residue numbers.  Stage
 02 maps them by global sequence alignment; for example, 1A3H positions 136 and
 225 map to PDB residues 139 and 228.

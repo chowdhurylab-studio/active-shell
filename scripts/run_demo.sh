@@ -31,10 +31,11 @@ echo "[3/5] Scoring sequence-order similarity"
   --allow-biopython-fallback \
   --output "$OUT/sequence_scores.tsv"
 
-echo "[4/5] Scoring geometric (CA/CB distogram Jaccard) similarity"
+echo "[4/5] Scoring geometric (CA/CB distogram Jaccard + PocketMatch) similarity"
 "$PYTHON" src/04_score_geometric.py \
   --pairs data/examples/demo_pairs.tsv \
   --pocket-root "$OUT/pockets" \
+  --pocketmatch-descriptors data/examples/pocketmatch_descriptors \
   --config config/thresholds.yaml \
   --output "$OUT/geometric_scores.tsv"
 
@@ -62,6 +63,10 @@ assert len(sequence) == 2 and sequence["status"].eq("ok").all(), "sequence scori
 geometric = pd.read_csv(out / "geometric_scores.tsv", sep="\t")
 assert len(geometric) == 6 and geometric["status"].eq("ok").all(), "geometric scoring failed"
 assert geometric["jaccard_ca"].between(0, 1).all(), "Jaccard outside [0, 1]"
+assert geometric.loc[geometric["radius"] == "5A", "pocketmatch_status"].eq("ok").all(), \
+    "5A PocketMatch descriptors did not score"
+assert geometric.loc[geometric["radius"] != "5A", "pocketmatch_status"].eq("missing").all(), \
+    "unexpected PocketMatch descriptor status outside 5A"
 
 rates = pd.read_csv(out / "transition_rates.csv")
 assert len(rates) > 0, "no transition-rate rows"
@@ -69,6 +74,7 @@ print("\nDemo verification passed.")
 print(f"  example shells : {len(shells)}")
 print(f"  sequence pairs : {len(sequence)}")
 print(f"  geometric rows : {len(geometric)}")
+print(f"  PocketMatch 5A : {int(geometric['pocketmatch_status'].eq('ok').sum())}")
 print(f"  rate rows      : {len(rates)}")
 print(f"  output         : {out}")
 PY

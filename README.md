@@ -1,11 +1,10 @@
 # Active-shell hydrolase analysis
 
-Minimal, runnable companion repository for the curated hydrolase dataset,
+Runnable companion repository for the curated hydrolase dataset,
 active-shell extraction, multi-method similarity scoring, and the
 convergence/remodeling asymmetry analysis.
 
-The repository contains the published supplementary tables, a six-structure
-example set, the five analysis stages, configuration thresholds, and
+The repository includes published supplementary tables, structural representatives, similarity analysises, configuration thresholds, and
 notebooks that reproduce the figure-level summaries.  Large upstream snapshots
 (RCSB, InterPro XML, MMseqs2 pair lists, full pairwise score matrices) are not
 bundled; the scripts accept them as explicit inputs.
@@ -17,7 +16,7 @@ conda env create -f environment.yml
 conda activate active-shell
 
 # Optional external tools (not needed for the demo):
-#   EMBOSS needle, US-align, Foldseek, Voronota, PocketMatch v2.0
+#   EMBOSS needle, US-align, Foldseek, Voronota, PocketMatch v2.0 Step0
 
 bash scripts/run_demo.sh
 ```
@@ -29,12 +28,14 @@ seconds and writes `demo_output/`:
 - `pockets/pockets_{5,10,15}A/` — extracted heavy-atom active shells
 - `sequence_scores.tsv` — global sequence similarity (Biopython fallback when
   EMBOSS Needle is unavailable)
-- `geometric_scores.tsv` — CA/CB distogram Jaccard at 5, 10, and 15 Å
+- `geometric_scores.tsv` — CA/CB distogram Jaccard at 5, 10, and 15 Å, plus
+  PocketMatch P_min/P_max at 5 Å from the bundled cabbage descriptors and the
+  in-repository pure-Python scorer
 - `transition_rates.csv` — conditional rates and bootstrap intervals from the
   bundled example pair-score table
 
-The demo ends with assertions on the number of shells, score rows, and
-transition-rate rows.
+The demo ends with assertions on the number of shells, score rows, PocketMatch
+status, and transition-rate rows.
 
 ## Repository layout
 
@@ -43,13 +44,15 @@ active-shell/
 ├── README.md
 ├── LICENSE
 ├── environment.yml
+├── pyproject.toml
 ├── config/thresholds.yaml
 ├── src/
 │   ├── 01_curate_and_annotate.py
 │   ├── 02_extract_active_shells.py
 │   ├── 03_score_sequence_order.py
 │   ├── 04_score_geometric.py
-│   └── 05_transition_rates.py
+│   ├── 05_transition_rates.py
+│   └── pocketmatch/          # pure-Python PocketMatch v2 Step3 scorer
 ├── notebooks/
 │   ├── fig2_fig3_dataset_landscape.ipynb
 │   ├── fig4_fig5_fig6_zones_and_radial_scaling.ipynb
@@ -60,7 +63,13 @@ active-shell/
 │   ├── Supplementary_Data_2_discordant_zones.csv.gz
 │   ├── Supplementary_Data_3_bootstrap_summary.csv
 │   └── examples/
-└── scripts/run_demo.sh
+│       └── pocketmatch_descriptors/5A/
+├── tests/
+│   ├── test_pocketmatch.py
+│   └── data/pocketmatch/
+└── scripts/
+    ├── run_demo.sh
+    └── make_pocketmatch_descriptors.sh
 ```
 
 ## Data
@@ -100,6 +109,8 @@ metric.
 and `1T7C`.  `catalog.csv` gives their chains, catalytic positions, sequences,
 and metadata.  `demo_pair_scores.csv.gz` contains 15,591 real pair-score rows
 sampled from the full analysis for exercising stage 05.
+`pocketmatch_descriptors/5A/` holds PocketMatch cabbage descriptors for the six
+5 Å example shells, used by the demo and by the native regression test.
 
 ## Pipeline
 
@@ -161,15 +172,32 @@ smoke tests and preserves the same length-normalized TM-score thresholding.
 ```bash
 python src/04_score_geometric.py \
   --pairs pairs.tsv --pocket-root pockets \
+  --pocketmatch-descriptors pocketmatch_descriptors \
   --output geometric_scores.tsv
 ```
 
 The built-in metric is the continuous Jaccard similarity of normalized 64-bin
-CA/CB distance distograms at each radius.  Optional wrappers call an external
-Voronota CAD-score executable and a PocketMatch runner.  The production
-Voronota step renumbered the model to the US-align correspondence before
-scoring; supply renumbered shells to `--voronota-cadscore`.  The PocketMatch
-runner must print `P_min P_max` for a pair of shells.
+CA/CB distance distograms at each radius.  PocketMatch P_min/P_max are scored
+by the in-repository pure-Python `src/pocketmatch` implementation.  It reads
+legacy PocketMatch v2.0 `.cabbage` descriptors, which are still generated once
+with the external Step0 tools:
+
+```bash
+STEP0_CABBAGE_CORE=/path/to/PocketMatch_v2.0/alpha-file_maker/Step0-cabbage-core \
+  bash scripts/make_pocketmatch_descriptors.sh pockets pocketmatch_descriptors
+```
+
+For radius R, stage 04 looks for `DIR/R/*<PDB_ID>*.cabbage` (or
+`DIR/*<PDB_ID>*.cabbage` when `DIR` is the radius directory).  Descriptors
+that are absent leave the PocketMatch columns blank and set
+`pocketmatch_status=missing`; malformed descriptors fail the row.  A
+backward-compatible `--pocketmatch-runner` wrapper remains available for an
+external PDB-to-score command.
+
+The optional Voronota CAD-score executable is called with
+`--voronota-cadscore`.  The production Voronota step renumbered the model to
+the US-align correspondence before scoring; supply renumbered shells to that
+wrapper.
 
 ### 5. Transition rates
 
@@ -194,6 +222,35 @@ A          = p_remodel / p_converge
 Confidence intervals use a structure-level cluster bootstrap (1,000
 resamples).  If no convergence event is observed, `A` is infinite and its
 lower bound comes from a one-sided Clopper–Pearson upper bound.
+
+## PocketMatch implementation
+
+`src/pocketmatch/` is a Python-standard-library implementation of PocketMatch
+v2.0 `Step3-PM_serial` scoring.  It validates the legacy 32-bit little-endian
+cabbage layout, performs the same greedy distance-bin matching, and reproduces
+native P_min/P_max denominators and SUMA residue pairs.  The output formatters
+match `PocketMatch_score.txt` and the fixed-width `PocketMatch_pairs.txt`
+byte-for-byte.  It does not build descriptors from PDB files.
+
+Run the scorer directly:
+
+```bash
+PYTHONPATH=src python -m pocketmatch descriptors.cabbage \
+  --scores scores.txt --pairs pairs.txt
+```
+
+Install the optional console script with `python -m pip install -e .`:
+
+```bash
+pypm-pocketmatch descriptors.cabbage --scores scores.txt --pairs pairs.txt
+```
+
+The regression test compares the two bundled 5 Å example descriptors against
+expected output written by the native `Step3-PM_serial` executable:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Similarity zones
 
@@ -236,7 +293,7 @@ the upstream pair list.
 | US-align | full-structure and shell TM-scores | `-mol prot -outfmt 2` |
 | Foldseek | LoL-align structural correspondences | production used `lolalign` plus exact TM rescoring |
 | Voronota | CAD-score of shell surfaces | production used US-align-renumbered models |
-| PocketMatch v2.0 | physicochemical pocket match P_min/P_max | external descriptor/runner |
+| PocketMatch v2.0 Step0 | cabbage descriptor generation | `Step0-cabbage-core`; scoring is handled by the in-repo Python package |
 
 The demo does not require any of these tools.
 
@@ -248,6 +305,9 @@ The demo does not require any of these tools.
   functional annotations.
 - Scores from different methods share a numeric range but are not calibrated
   to one another.  Keep missing values blank rather than substituting zero.
+- PocketMatch descriptors use the legacy 32-bit little-endian v2 layout.
+  Regenerate them with the same Step0 build before comparing P_min/P_max
+  values across runs.
 - The package versions used for the published tables are in `environment.yml`;
   external tool versions should be pinned alongside a full rerun.
 
